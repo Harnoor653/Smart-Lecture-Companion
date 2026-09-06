@@ -1,0 +1,87 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>VideoChat</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js"></script>
+</head>
+<body>
+<div class="app">
+    <div class="sidebar">
+        <h1 class="logo">🎬 Smart Lecture Video Companion</h1>
+        <button class="new-chat-btn" onclick="newChat()">+ New Chat</button>
+
+        <p class="label">CHATS</p>
+        <div id="chats-list" class="chats-list"></div>
+
+        <p class="label" style="margin-top:8px">VIDEOS</p>
+        <div id="videos-list"><p class="muted">No videos yet</p></div>
+
+        <!-- multiple attribute added for multi-video upload -->
+        <input type="file" id="file-input" accept=".mp4,.mkv,.avi,.mov,.webm" multiple hidden>
+        <button class="upload-btn" onclick="document.getElementById('file-input').click()">+ Upload Video(s)</button>
+        <button class="quiz-open-btn" onclick="openQuizModal()">📝 Take a Quiz</button>
+    </div>
+
+    <div class="main">
+        <div id="progress-banner" class="progress-banner hidden">
+            <div class="spinner"></div>
+            <span id="progress-msg">Processing...</span>
+        </div>
+
+        <!-- VIDEO PLAYER -->
+        <div id="video-panel" class="video-panel hidden">
+            <div class="video-header">
+                <span id="video-title" class="video-title"></span>
+                <button onclick="closeVideo()" class="close-video-btn">✕</button>
+            </div>
+            <video id="video-player" controls>
+                Your browser does not support the video tag.
+            </video>
+        </div>
+
+        <div id="messages" class="messages">
+            <div class="welcome">
+                <div style="font-size:48px">🎬</div>
+                <h2>Welcome to Automated Video Content Analyzer</h2>
+                <p>Upload a video and ask me anything about it!</p>
+            </div>
+        </div>
+
+        <div class="chat-toolbar">
+            <button class="export-btn" onclick="exportChat()" title="Export chat">⬇ Export</button>
+        </div>
+
+        <div class="input-area">
+            <div class="input-box">
+                <textarea id="user-input" placeholder="Ask a question..." rows="1" onkeydown="handleKey(event)"></textarea>
+                <button id="send-btn" onclick="send()" class="send-btn">
+                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- QUIZ MODAL -->
+<div id="quiz-overlay" class="quiz-overlay hidden">
+    <div class="quiz-modal">
+        <div class="quiz-modal-header">
+            <span id="quiz-modal-title">Take a Quiz</span>
+            <button class="close-video-btn" onclick="closeQuizModal()">✕</button>
+        </div>
+        <div id="quiz-modal-body" class="quiz-modal-body">
+            <!-- setup / questions rendered here -->
+        </div>
+    </div>
+</div>
+
+<script src="{{ url_for('static', filename='app.js') }}"></script>
+<script src="{{ url_for('static', filename='quiz.js') }}"></script>
+</body>
+</html>

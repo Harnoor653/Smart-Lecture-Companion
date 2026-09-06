@@ -1,0 +1,15 @@
+flask
+flask-socketio
+python-dotenv
+groq
+pandas
+numpy
+joblib
+scikit-learn
+rank-bm25
+requests
+pydub
+
+# Only needed if you use the legacy standalone scripts
+# (stt.py / mp3_to_json.py) instead of the main Groq-based pipeline
+# openai-whisper
