@@ -21,3 +21,9 @@ videos/*
 .DS_Store
 .vscode/
 *.log
+
+# Local data
+chat_history.db
+vector_db/
+pdfs/*
+!pdfs/.gitkeep

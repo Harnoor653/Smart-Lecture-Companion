@@ -1,26 +1,21 @@
-import os, json, joblib
-import numpy as np
-from sklearn.metrics.pairwise import cosine_similarity
-from pipeline import client, embed, EMBEDDINGS_FILE, ts
+import os, json
+import vector_store
+from pipeline import client, embed, ts
 
 # In-memory store: quiz_id -> quiz data (correct answers + hints, never sent to client until needed)
 _ACTIVE_QUIZZES = {}
 
 
 def _get_context_for_topic(query, topn=8):
-    """Reuse the same embedding-based retrieval as answer_question to pull relevant chunks."""
-    df = joblib.load(EMBEDDINGS_FILE)
-    q_emb   = np.array(embed([query])[0]).reshape(1, -1)
-    all_emb = np.vstack(df["embedding"].values)
-    scores  = cosine_similarity(q_emb, all_emb)[0]
-    top_idx = scores.argsort()[::-1][:topn]
-    rdf     = df.loc[top_idx]
+    """Reuse the same vector retrieval as answer_question to pull relevant chunks."""
+    q_emb = embed([query])[0]
+    rows = vector_store.search_chunks(q_emb, topn)
 
     context = "\n\n".join(
-        f"[Video: {row['title']} | {ts(row['start'])} - {ts(row['end'])}]\n{row['text']}"
-        for _, row in rdf.iterrows()
+        f"[Video: {row.get('title', 'Video')} | {ts(row.get('start', 0))} - {ts(row.get('end', 0))}]\n{row['text']}"
+        for row in rows
     )
-    return context, rdf
+    return context, rows
 
 
 # ===== GENERATE QUIZ =====
@@ -31,13 +26,13 @@ def generate_quiz(topic, num_questions=5):
     Each question includes 2 progressive hints, used only when the user answers wrong.
     Returns a quiz_id and the questions WITHOUT correct answers/hints (safe to send to client).
     """
-    if not os.path.exists(EMBEDDINGS_FILE):
+    if vector_store.count() == 0:
         return {"error": "No videos processed yet. Please upload a video first."}
 
     context, _ = _get_context_for_topic(topic, topn=10)
 
     prompt = (
-        "You are a Python quiz generator for 'CodeWithHarry - 100 Days of Python'.\n"
+        "You are a an expert quiz generator for the given content.\n"
         f"Using ONLY the context below, generate exactly {num_questions} multiple-choice "
         f"questions about: {topic}\n\n"
         "CONTEXT:\n" + context +

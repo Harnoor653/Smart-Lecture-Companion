@@ -4,14 +4,20 @@ let chats = {};
 let activeChatId = null;
 let currentVideo = null;
 
-// ===== CHAT MANAGEMENT =====
+// ===== CHAT MANAGEMENT (stored in SQLite on the server) =====
 
-function generateId() { return "chat_" + Date.now(); }
+function generateId() { return "chat_" + Date.now() + "_" + Math.random().toString(36).slice(2, 7); }
 
-function newChat() {
-    const id  = generateId();
-    chats[id] = { name: "New Chat " + (Object.keys(chats).length + 1), history: [], messages: [] };
-    switchChat(id);
+async function newChat() {
+    const id = generateId();
+    const name = "New Chat";
+    const response = await fetch("/chats", {
+        method: "POST", headers: {"Content-Type":"application/json"},
+        body: JSON.stringify({id, name})
+    });
+    const data = await response.json();
+    chats[data.id] = {name: data.name, history: [], messages: []};
+    switchChat(data.id);
     renderChats();
 }
 
@@ -21,71 +27,99 @@ function switchChat(id) {
     renderMessages();
 }
 
-function deleteChat(id) {
+async function deleteChat(id) {
+    await fetch(`/chats/${encodeURIComponent(id)}`, {method:"DELETE"});
     delete chats[id];
     const remaining = Object.keys(chats);
     if (activeChatId === id) {
-        remaining.length > 0 ? switchChat(remaining[remaining.length - 1]) : (activeChatId = null, clearMessages());
+        if (remaining.length) switchChat(remaining[remaining.length - 1]);
+        else { activeChatId = null; clearMessages(); await newChat(); }
     }
     renderChats();
 }
 
 function renameChat(id, firstMsg) {
     chats[id].name = firstMsg.length > 28 ? firstMsg.slice(0, 28) + "..." : firstMsg;
+    fetch("/chats", {method:"POST", headers:{"Content-Type":"application/json"},
+        body:JSON.stringify({id, name:chats[id].name})});
     renderChats();
 }
 
 function renderChats() {
     const list = document.getElementById("chats-list");
-    const ids  = Object.keys(chats);
+    const ids = Object.keys(chats);
     if (!ids.length) { list.innerHTML = '<p class="muted">No chats yet</p>'; return; }
     list.innerHTML = [...ids].reverse().map(id => `
         <div class="chat-item ${id === activeChatId ? "active" : ""}" onclick="switchChat('${id}')">
-            <span title="${chats[id].name}">${chats[id].name}</span>
+            <span title="${escHtml(chats[id].name)}">${escHtml(chats[id].name)}</span>
             <button class="chat-del" onclick="event.stopPropagation();deleteChat('${id}')">🗑</button>
         </div>`).join("");
 }
 
 function renderMessages() {
     const msgs = document.getElementById("messages");
-    if (!activeChatId || !chats[activeChatId].messages.length) { clearMessages(); return; }
+    if (!activeChatId || !chats[activeChatId] || !chats[activeChatId].messages.length) { clearMessages(); return; }
     msgs.innerHTML = "";
     chats[activeChatId].messages.forEach(m => addMsgToDOM(m.role, m.text, m.confidence));
 }
 
 function clearMessages() {
     document.getElementById("messages").innerHTML = `
-        <div class="welcome">
-            <div style="font-size:48px">🎬</div>
-            <h2>Welcome to VideoChat</h2>
-            <p>Upload a video and ask me anything about it!</p>
-        </div>`;
+        <div class="welcome"><div style="font-size:48px">📚</div>
+        <h2>Smart Lecture Companion</h2>
+        <p>Upload a video or PDF, then ask questions across your materials.</p></div>`;
 }
 
+async function loadChats() {
+    const response = await fetch("/chats");
+    const data = await response.json();
+    chats = {};
+    data.chats.forEach(c => chats[c.id] = {name:c.name, history:c.history, messages:c.messages});
+    const ids = Object.keys(chats);
+    if (ids.length) switchChat(ids[ids.length - 1]);
+    else await newChat();
+    renderChats();
+}
 
 // ===== VIDEO PLAYER =====
 
 function openVideo(filename, displayName) {
-    if (currentVideo !== filename) {
-        currentVideo = filename;
-        document.getElementById("video-player").src = `/video/${filename}`;
-    }
+    const player = document.getElementById("video-player");
     document.getElementById("video-title").textContent = displayName;
     document.getElementById("video-panel").classList.remove("hidden");
+    if (currentVideo !== filename) {
+        currentVideo = filename;
+        const previousVolume = player.volume;
+        const previousMuted = player.muted;
+        player.src = `/video/${encodeURIComponent(filename)}`;
+        player.load();
+        player.volume = previousVolume;
+        player.muted = previousMuted;
+    }
 }
 
 function closeVideo() {
+    const player = document.getElementById("video-player");
+    player.pause();
     document.getElementById("video-panel").classList.add("hidden");
-    document.getElementById("video-player").src = "";
+    player.removeAttribute("src");
+    player.load();
     currentVideo = null;
 }
 
-function seekVideo(seconds) {
+async function seekVideo(seconds) {
     const player = document.getElementById("video-player");
     if (!currentVideo) { alert("Open a video first."); return; }
     document.getElementById("video-panel").classList.remove("hidden");
-    player.currentTime = seconds;
-    player.play();
+    if (player.readyState < 1) {
+        await new Promise(resolve => {
+            if (player.readyState >= 1) return resolve();
+            player.addEventListener("loadedmetadata", resolve, { once: true });
+            player.addEventListener("error", resolve, { once: true });
+        });
+    }
+    player.currentTime = Math.max(0, Number(seconds) || 0);
+    try { await player.play(); } catch (err) { console.warn("Playback needs a user click:", err); }
 }
 
 function parseTimestamp(ts) {
@@ -125,28 +159,21 @@ async function seekToVideo(encodedTitle, seconds) {
     seekVideo(seconds);
 }
 
-function makeTimestampsClickable(html) {
-    const lines = html.split('\n');
+function makeTimestampsClickable(text) {
+    const lines = text.split("\n");
     let currentVideoTitle = null;
-
     const processedLines = lines.map(line => {
-        // Detect video title line — ends with colon, not a bullet/list item
-        const titleMatch = line.match(/^([^-\s*#`][^:\n]{2,}):\s*$/);
-        if (titleMatch) {
-            currentVideoTitle = titleMatch[1].trim();
-        }
-
-        // Replace timestamps in this line
+        const titleMatch = line.match(/^\s*(?:[-*]\s*)?\*\*Video:\s*(.+?)\*\*\s*$/i)
+            || line.match(/^\s*Video:\s*(.+?)\s*$/i);
+        if (titleMatch) currentVideoTitle = titleMatch[1].trim();
         return line.replace(/\b(\d{1,2}:\d{2}(?::\d{2})?)\s*secs?\b/gi, (match, ts) => {
             const secs = parseTimestamp(ts);
-            const vid  = currentVideoTitle || "";
-            return `<span class="ts-link" onclick="seekToVideo('${encodeURIComponent(vid)}', ${secs})">${ts} secs</span>`;
+            const vid = currentVideoTitle || "";
+            return `<span class="ts-link" role="button" tabindex="0" onclick="seekToVideo('${encodeURIComponent(vid)}', ${secs})" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();seekToVideo('${encodeURIComponent(vid)}', ${secs})}">${ts} secs</span>`;
         });
     });
-
-    return processedLines.join('\n');
+    return processedLines.join("\n");
 }
-
 
 // ===== CONFIDENCE BAR =====
 
@@ -184,6 +211,36 @@ function resetBanner() {
     document.querySelector(".spinner").style.display = "";
 }
 
+// Waits for the next pipeline DONE/ERROR progress event. Used by both the video
+// and PDF upload flows instead of each duplicating its own listener.
+function waitForPipeline() {
+    return new Promise((resolve, reject) => {
+        const handler = ({ message }) => {
+            if (message === "DONE") {
+                socket.off("progress", handler);
+                resolve();
+            } else if (message.startsWith("ERROR:")) {
+                socket.off("progress", handler);
+                reject(new Error(message));
+            }
+        };
+        socket.on("progress", handler);
+    });
+}
+
+
+// ===== CHATGPT-STYLE ATTACHMENT MENU =====
+function toggleAttachMenu() {
+    document.getElementById("attach-menu").classList.toggle("hidden");
+}
+function chooseUpload(inputId) {
+    document.getElementById("attach-menu").classList.add("hidden");
+    document.getElementById(inputId).click();
+}
+document.addEventListener("click", event => {
+    const wrap = document.querySelector(".attach-wrap");
+    if (wrap && !wrap.contains(event.target)) document.getElementById("attach-menu").classList.add("hidden");
+});
 
 // ===== UPLOAD (multi-file, sequential) =====
 
@@ -193,7 +250,7 @@ document.getElementById("file-input").addEventListener("change", async e => {
     if (busy) { alert("Already processing. Please wait."); return; }
 
     busy = true;
-    document.querySelector(".upload-btn").disabled = true;
+    document.getElementById("attach-btn").disabled = true;
 
     for (let i = 0; i < files.length; i++) {
         const file = files[i];
@@ -213,19 +270,7 @@ document.getElementById("file-input").addEventListener("change", async e => {
             document.getElementById("progress-msg").textContent =
                 `Processing ${file.name}... (${i + 1}/${files.length})`;
 
-            // Wait for pipeline DONE/ERROR before uploading next file
-            await new Promise((resolve, reject) => {
-                const handler = ({ message }) => {
-                    if (message === "DONE") {
-                        socket.off("progress", handler);
-                        resolve();
-                    } else if (message.startsWith("ERROR:")) {
-                        socket.off("progress", handler);
-                        reject(new Error(message));
-                    }
-                };
-                socket.on("progress", handler);
-            });
+            await waitForPipeline(); // wait for DONE/ERROR before uploading next file
 
         } catch (err) {
             const banner = document.getElementById("progress-banner");
@@ -239,7 +284,7 @@ document.getElementById("file-input").addEventListener("change", async e => {
     }
 
     busy = false;
-    document.querySelector(".upload-btn").disabled = false;
+    document.getElementById("attach-btn").disabled = false;
     loadVideos();
     e.target.value = "";
 });
@@ -265,29 +310,6 @@ async function deleteVideo(name) {
 }
 
 
-// ===== EXPORT =====
-
-async function exportChat() {
-    if (!activeChatId || !chats[activeChatId].messages.length) {
-        alert("No messages to export.");
-        return;
-    }
-    const chat = chats[activeChatId];
-    const r    = await fetch("/export", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ messages: chat.messages, name: chat.name })
-    });
-    const blob = await r.blob();
-    const url  = URL.createObjectURL(blob);
-    const a    = document.createElement("a");
-    a.href     = url;
-    a.download = `${chat.name}.txt`;
-    a.click();
-    URL.revokeObjectURL(url);
-}
-
-
 // ===== CHAT =====
 
 function handleKey(e) {
@@ -298,7 +320,7 @@ async function send() {
     const input = document.getElementById("user-input");
     const q     = input.value.trim();
     if (!q || busy) return;
-    if (!activeChatId) newChat();
+    if (!activeChatId) await newChat();
     busy = true;
     input.value = "";
     input.style.height = "auto";
@@ -313,7 +335,7 @@ async function send() {
         const r = await fetch("/chat", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ query: q, history: chats[activeChatId].history })
+            body: JSON.stringify({ query: q, chat_id: activeChatId })
         });
         const d = await r.json();
         removeEl(tid);
@@ -336,7 +358,7 @@ function addMsgToDOM(role, text, confidence = null) {
     const div  = document.createElement("div");
     div.className = `message ${role}`;
     let contentHtml = role === "assistant"
-        ? makeTimestampsClickable(marked.parse(text))
+        ? marked.parse(makeTimestampsClickable(text))
         : escHtml(text);
     if (role === "assistant" && confidence !== null) {
         contentHtml += confidenceHtml(confidence);
@@ -364,10 +386,73 @@ function escHtml(t) {
     return t.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\n/g, "<br>");
 }
 
+// ===== EXPORT CHAT AS PDF =====
+
+async function exportChat() {
+    if (!activeChatId || !chats[activeChatId] || !chats[activeChatId].messages.length) {
+        alert("No messages to export yet.");
+        return;
+    }
+    try {
+        const r = await fetch("/export", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ chat_id: activeChatId })
+        });
+        if (!r.ok) {
+            const d = await r.json().catch(() => ({}));
+            throw new Error(d.error || "Export failed");
+        }
+        const blob = await r.blob();
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement("a");
+        a.href = url;
+        a.download = `${chats[activeChatId].name || "chat"}.pdf`;
+        a.click();
+        URL.revokeObjectURL(url);
+    } catch (err) {
+        alert("Export failed: " + err.message);
+    }
+}
+
 document.getElementById("user-input").addEventListener("input", function () {
     this.style.height = "auto";
     this.style.height = Math.min(this.scrollHeight, 150) + "px";
 });
 
+async function loadPDFs() {
+    const {pdfs} = await fetch("/pdfs").then(r => r.json());
+    const list = document.getElementById("pdfs-list");
+    list.innerHTML = pdfs.length ? pdfs.map(name => `
+        <div class="video-item"><a href="/pdf/${encodeURIComponent(name)}" target="_blank" title="${escHtml(name)}">${escHtml(name.length > 22 ? name.slice(0,22)+"..." : name)}</a>
+        <button class="del-btn" onclick="deletePDF('${encodeURIComponent(name)}')" title="Delete">🗑</button></div>`).join("") : '<p class="muted">No PDFs yet</p>';
+}
+
+async function deletePDF(encodedName) {
+    const name = decodeURIComponent(encodedName);
+    if (!confirm(`Delete "${name}"?`)) return;
+    await fetch("/delete-pdf", {method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({filename:name})});
+    loadPDFs();
+}
+
+document.getElementById("pdf-input").addEventListener("change", async e => {
+    const files = Array.from(e.target.files);
+    for (const file of files) {
+        const fd = new FormData(); fd.append("pdf", file);
+        const banner = document.getElementById("progress-banner");
+        banner.classList.remove("hidden");
+        document.getElementById("progress-msg").textContent = `Uploading ${file.name}...`;
+        try {
+            const r = await fetch("/upload-pdf", {method:"POST", body:fd});
+            const d = await r.json();
+            if (!r.ok) throw new Error(d.error || "Upload failed");
+            await waitForPipeline();
+        } catch(err) { alert(err.message); }
+    }
+    document.getElementById("progress-banner").classList.add("hidden");
+    loadPDFs(); e.target.value = "";
+});
+
 loadVideos();
-newChat();
+loadPDFs();
+loadChats();

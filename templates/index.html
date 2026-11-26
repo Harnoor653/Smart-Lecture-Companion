@@ -4,14 +4,14 @@
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>VideoChat</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css', v='3') }}">
     <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.7.2/socket.io.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/marked/9.1.6/marked.min.js"></script>
 </head>
 <body>
 <div class="app">
     <div class="sidebar">
-        <h1 class="logo">🎬 Smart Lecture Video Companion</h1>
+        <h1 class="logo">🎬Smart Lecture Companion</h1>
         <button class="new-chat-btn" onclick="newChat()">+ New Chat</button>
 
         <p class="label">CHATS</p>
@@ -21,8 +21,10 @@
         <div id="videos-list"><p class="muted">No videos yet</p></div>
 
         <!-- multiple attribute added for multi-video upload -->
+        <p class="label">PDF DOCUMENTS</p>
+        <div id="pdfs-list"><p class="muted">No PDFs yet</p></div>
         <input type="file" id="file-input" accept=".mp4,.mkv,.avi,.mov,.webm" multiple hidden>
-        <button class="upload-btn" onclick="document.getElementById('file-input').click()">+ Upload Video(s)</button>
+        <input type="file" id="pdf-input" accept=".pdf" multiple hidden>
         <button class="quiz-open-btn" onclick="openQuizModal()">📝 Take a Quiz</button>
     </div>
 
@@ -52,12 +54,19 @@
         </div>
 
         <div class="chat-toolbar">
-            <button class="export-btn" onclick="exportChat()" title="Export chat">⬇ Export</button>
+            <button class="export-btn" onclick="exportChat()" title="Export this chat as PDF">⬇ Export PDF</button>
         </div>
 
         <div class="input-area">
             <div class="input-box">
-                <textarea id="user-input" placeholder="Ask a question..." rows="1" onkeydown="handleKey(event)"></textarea>
+                <div class="attach-wrap">
+                    <button type="button" id="attach-btn" class="attach-btn" title="Attach videos or PDFs" aria-label="Attach videos or PDFs" onclick="toggleAttachMenu()">+</button>
+                    <div id="attach-menu" class="attach-menu hidden">
+                        <button type="button" onclick="chooseUpload('file-input')"><span>▣</span> Upload video</button>
+                        <button type="button" onclick="chooseUpload('pdf-input')"><span>▤</span> Upload PDF</button>
+                    </div>
+                </div>
+                <textarea id="user-input" placeholder="Ask anything about your videos and PDFs..." rows="1" onkeydown="handleKey(event)"></textarea>
                 <button id="send-btn" onclick="send()" class="send-btn">
                     <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
                         <line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/>
@@ -68,20 +77,19 @@
     </div>
 </div>
 
-<!-- QUIZ MODAL -->
+<!-- QUIZ MODEL -->
 <div id="quiz-overlay" class="quiz-overlay hidden">
     <div class="quiz-modal">
         <div class="quiz-modal-header">
             <span id="quiz-modal-title">Take a Quiz</span>
             <button class="close-video-btn" onclick="closeQuizModal()">✕</button>
         </div>
-        <div id="quiz-modal-body" class="quiz-modal-body">
-            <!-- setup / questions rendered here -->
-        </div>
+        <div id="quiz-modal-body" class="quiz-modal-body"></div>
     </div>
 </div>
 
-<script src="{{ url_for('static', filename='app.js') }}"></script>
+<script src="{{ url_for('static', filename='app.js', v='3') }}"></script>
 <script src="{{ url_for('static', filename='quiz.js') }}"></script>
+
 </body>
 </html>
